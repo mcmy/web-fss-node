@@ -1,0 +1,28 @@
+{
+  "name": "web-fss-node",
+  "version": "0.2.2",
+  "description": "Practical web file server with range download and resumable upload",
+  "license": "MIT",
+  "type": "commonjs",
+  "main": "index.js",
+  "bin": {
+    "web-fss-node": "bin/web-fss.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "index.js",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18.17"
+  },
+  "scripts": {
+    "start": "node ./bin/web-fss.js",
+    "dev": "node ./bin/web-fss.js --show-hidden",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "mime-types": "^2.1.35"
+  }
+}
