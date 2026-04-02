@@ -4,7 +4,7 @@ const path = require('node:path');
 
 const { DEFAULT_CHUNK_SIZE, serve } = require('./server');
 
-const VERSION = '0.2.2';
+const VERSION = '0.2.3';
 
 function buildHelp() {
   return [
