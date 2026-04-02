@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const { createWebFSServer } = require('../src/server');
 
 async function createTempDir() {
-  return fs.mkdtemp(path.join(os.tmpdir(), 'web-fss-node-test-'));
+  return fs.mkdtemp(path.join(os.tmpdir(), 'web-fss-test-'));
 }
 
 async function removeTempDir(dir) {

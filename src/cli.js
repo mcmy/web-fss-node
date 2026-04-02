@@ -8,7 +8,7 @@ const VERSION = '0.2.2';
 
 function buildHelp() {
   return [
-    'Usage: web-fss-node [port] [options]',
+    'Usage: web-fss [port] [options]',
     '',
     'Simple file server with directory listing, range download and resumable upload.',
     '',
@@ -235,7 +235,7 @@ async function main(argv = process.argv.slice(2)) {
 
   if (parsed.version) {
     // eslint-disable-next-line no-console
-    console.log(`web-fss-node ${VERSION}`);
+    console.log(`web-fss ${VERSION}`);
     return 0;
   }
 

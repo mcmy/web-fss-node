@@ -1,28 +1,117 @@
-# web-fss-node
+# web-fss
 
-Node.js implementation of `web-fss`.
+[English](./README.md) | [简体中文](./README.zh-CN.md)
+
+`web-fss` is a practical replacement for simple static file server usage.
+
+## Features
+
+- Directory listing Web UI
+- Resume download via HTTP range (`206 Partial Content`)
+- Web upload button with chunked upload
+- Same-name conflict check before upload
+- Conflict options: overwrite / rename / cancel
+- Overwrite or resume upload flow
+- `.upload` metadata for upload progress
+- Auto-remove `.upload` after upload completion
+- File and folder delete button in UI
+- Open mode switch in UI: `Preview` (browser MIME rendering) / `Download`
+- `--serve-index-html` to auto-serve `index.html`/`index.htm` on directory request
+
+Node.js compatibility: `>=18.17`.
 
 ## Install
+
+Install dependencies for local development:
 
 ```bash
 npm install
 ```
 
-## Run
+Global install (after publishing):
 
 ```bash
-npm start
+npm install -g web-fss
 ```
 
-Equivalent CLI examples:
+## Run
+
+Default (current directory, port 8000):
+
+```bash
+web-fss
+```
+
+or
 
 ```bash
 node ./bin/web-fss.js
-node ./bin/web-fss.js 9000 -d /data/files
-node ./bin/web-fss.js -b 127.0.0.1 --no-upload --show-hidden
 ```
 
-## API
+Tip (quick run):
+
+```bash
+npx web-fss
+```
+
+Custom port and directory:
+
+```bash
+web-fss 9000 -d /data/files
+```
+
+Bind local only:
+
+```bash
+web-fss -b 127.0.0.1
+```
+
+Disable upload:
+
+```bash
+web-fss --no-upload
+```
+
+Show hidden files (dotfiles):
+
+```bash
+web-fss --show-hidden
+```
+
+Set upload chunk size (default 4MB):
+
+```bash
+web-fss --chunk-size 1048576
+```
+
+Auto-serve `index.html`/`index.htm` for directory requests:
+
+```bash
+web-fss --serve-index-html
+```
+
+## Resumable Upload
+
+When uploading `a.zip`, server creates:
+
+- `a.zip` (target file)
+- `a.zip.upload` (JSON metadata)
+
+Metadata fields:
+
+- `file_size`
+- `uploaded_ranges` (`[start, end)`)
+- `bytes_received`
+- `completed`
+
+When uploading same filename again:
+
+1. Check existing file and `.upload`
+2. Resume if state is valid
+3. Otherwise overwrite
+4. Remove `.upload` after completion
+
+## API Endpoints
 
 - `GET /.api/list?directory=/path/`
 - `POST /.upload/check`
@@ -30,3 +119,7 @@ node ./bin/web-fss.js -b 127.0.0.1 --no-upload --show-hidden
 - `POST /.upload/chunk`
 - `POST /.upload/delete`
 - `DELETE /.upload/delete`
+
+## License
+
+MIT
