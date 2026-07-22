@@ -90,6 +90,14 @@ web-fss --chunk-size 1048576
 web-fss --serve-index-html
 ```
 
+部署在反向代理路径前缀后：
+
+```bash
+web-fss -b 127.0.0.1 --base-path /files
+```
+
+当反向代理把前缀保留后转发时使用 `--base-path`，例如后端会收到 `/files/.api/list` 和 `/files/example.zip`。如果反向代理转发前已经剥离 `/files`，通常不需要额外参数；Web UI 会根据当前浏览器路径生成 API 地址。
+
 ## 续传逻辑
 
 上传 `a.zip` 时会创建：
@@ -119,6 +127,8 @@ web-fss --serve-index-html
 - `POST /.upload/chunk`
 - `POST /.upload/delete`
 - `DELETE /.upload/delete`
+
+使用 `--base-path /files` 时，接口会挂在 `/files` 下，例如 `GET /files/.api/list?directory=/path/`。
 
 ## 许可证
 

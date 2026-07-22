@@ -4,7 +4,7 @@ const path = require('node:path');
 
 const { DEFAULT_CHUNK_SIZE, serve } = require('./server');
 
-const VERSION = '0.2.3';
+const VERSION = '0.2.4';
 
 function buildHelp() {
   return [
@@ -15,12 +15,13 @@ function buildHelp() {
     'Options:',
     '  -b, --bind <addr>          Bind address (default: 0.0.0.0)',
     '  -d, --directory <path>     Directory to serve (default: current working directory)',
+    '  --base-path <url-path>     Public URL path prefix when served behind a reverse proxy, for example /files',
     `  --chunk-size <bytes>      Upload chunk size in bytes (default: ${DEFAULT_CHUNK_SIZE})`,
     '  --no-upload                Disable upload endpoints and upload button',
     '  --show-hidden              Show hidden files (dotfiles) in directory listing',
     '  --serve-index-html         Auto-serve index.html/index.htm for directory requests',
     '  -h, --help                 Show help message',
-    '  -v, --version              Show version',
+    '  --version                  Show version',
   ].join('\n');
 }
 
@@ -39,6 +40,7 @@ function parseArgs(argv) {
     port: 8000,
     bind: '0.0.0.0',
     directory: process.cwd(),
+    publicBasePath: '',
     chunkSize: DEFAULT_CHUNK_SIZE,
     enableUpload: true,
     showHidden: false,
@@ -53,7 +55,7 @@ function parseArgs(argv) {
     if (arg === '-h' || arg === '--help') {
       return { help: true };
     }
-    if (arg === '-v' || arg === '--version') {
+    if (arg === '--version') {
       return { version: true };
     }
 
@@ -65,6 +67,12 @@ function parseArgs(argv) {
 
     if (arg === '-d' || arg === '--directory') {
       options.directory = path.resolve(takeNext(args, i, arg));
+      i += 1;
+      continue;
+    }
+
+    if (arg === '--base-path' || arg === '--url-base') {
+      options.publicBasePath = takeNext(args, i, arg);
       i += 1;
       continue;
     }

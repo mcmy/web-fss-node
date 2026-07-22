@@ -420,6 +420,38 @@ __UPLOAD_PANEL__
     }
   }
 
+  function encodeDirectoryPath(directory) {
+    const text = String(directory || '/');
+    const parts = text.split('/').filter(Boolean).map(function(part) {
+      return encodeURIComponent(part);
+    });
+    if (parts.length === 0) {
+      return '/';
+    }
+    return '/' + parts.join('/') + (text.endsWith('/') ? '/' : '');
+  }
+
+  function getApiBasePath() {
+    const currentPath = window.location.pathname || '/';
+    const encodedCurrentDir = encodeDirectoryPath(currentDir);
+    if (encodedCurrentDir === '/') {
+      if (currentPath === '/') {
+        return '';
+      }
+      return currentPath.endsWith('/') ? currentPath.slice(0, -1) : currentPath;
+    }
+    if (currentPath.endsWith(encodedCurrentDir)) {
+      return currentPath.slice(0, currentPath.length - encodedCurrentDir.length);
+    }
+    return '';
+  }
+
+  const apiBasePath = getApiBasePath();
+
+  function apiUrl(pathname) {
+    return apiBasePath + pathname;
+  }
+
   function normalizeEntryHref(item) {
     if (!item || !item.href) {
       return '#';
@@ -522,7 +554,7 @@ __UPLOAD_PANEL__
   async function loadFileList() {
     try {
       const query = new URLSearchParams({ directory: currentDir });
-      const response = await fetch('/.api/list?' + query.toString(), { cache: 'no-store' });
+      const response = await fetch(apiUrl('/.api/list?' + query.toString()), { cache: 'no-store' });
       let data = {};
       try {
         data = await response.json();
@@ -737,6 +769,38 @@ const UPLOAD_PANEL_TEMPLATE = `
     return data;
   }
 
+  function encodeDirectoryPath(directory) {
+    const text = String(directory || '/');
+    const parts = text.split('/').filter(Boolean).map(function(part) {
+      return encodeURIComponent(part);
+    });
+    if (parts.length === 0) {
+      return '/';
+    }
+    return '/' + parts.join('/') + (text.endsWith('/') ? '/' : '');
+  }
+
+  function getApiBasePath() {
+    const currentPath = window.location.pathname || '/';
+    const encodedCurrentDir = encodeDirectoryPath(currentDir);
+    if (encodedCurrentDir === '/') {
+      if (currentPath === '/') {
+        return '';
+      }
+      return currentPath.endsWith('/') ? currentPath.slice(0, -1) : currentPath;
+    }
+    if (currentPath.endsWith(encodedCurrentDir)) {
+      return currentPath.slice(0, currentPath.length - encodedCurrentDir.length);
+    }
+    return '';
+  }
+
+  const apiBasePath = getApiBasePath();
+
+  function apiUrl(pathname) {
+    return apiBasePath + pathname;
+  }
+
   async function refreshFileList() {
     if (typeof window.reloadFileList === 'function') {
       try {
@@ -758,7 +822,7 @@ const UPLOAD_PANEL_TEMPLATE = `
 
     let attempts = 0;
     while (attempts < 2000) {
-      const probe = await postJson('/.upload/check', {
+      const probe = await postJson(apiUrl('/.upload/check'), {
         filename: candidate,
         file_size: fileSize,
         directory: currentDir,
@@ -791,7 +855,7 @@ const UPLOAD_PANEL_TEMPLATE = `
     setProgress(0, 100);
 
     try {
-      const check = await postJson('/.upload/check', {
+      const check = await postJson(apiUrl('/.upload/check'), {
         filename: file.name,
         file_size: file.size,
         directory: currentDir,
@@ -819,7 +883,7 @@ const UPLOAD_PANEL_TEMPLATE = `
 
       setDetail('Target: ' + targetFilename + ' (' + formatBytes(file.size) + ')');
 
-      const init = await postJson('/.upload/init', {
+      const init = await postJson(apiUrl('/.upload/init'), {
         filename: targetFilename,
         file_size: file.size,
         directory: currentDir,
@@ -845,7 +909,7 @@ const UPLOAD_PANEL_TEMPLATE = `
         });
 
         setStatus('Uploading chunk ' + (chunkIndex + 1) + ' / ' + totalChunks + ' ...', false);
-        const response = await fetch('/.upload/chunk?' + query.toString(), {
+        const response = await fetch(apiUrl('/.upload/chunk?' + query.toString()), {
           method: 'POST',
           body: blob,
         });
@@ -901,7 +965,7 @@ const UPLOAD_PANEL_TEMPLATE = `
     setDetail('Delete in progress');
 
     try {
-      const data = await postJson('/.upload/delete', {
+      const data = await postJson(apiUrl('/.upload/delete'), {
         directory: currentDir,
         filename: entryName
       });

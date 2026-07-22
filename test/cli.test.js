@@ -4,7 +4,7 @@ const { EventEmitter } = require('node:events');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { setupGracefulShutdown } = require('../src/cli');
+const { parseArgs, setupGracefulShutdown } = require('../src/cli');
 
 function createProcessStub() {
   const processStub = new EventEmitter();
@@ -103,4 +103,21 @@ test('setupGracefulShutdown exits immediately on second SIGINT', () => {
   assert.ok(socket.destroyCallCount >= 1);
 
   cleanup();
+});
+
+test('parseArgs accepts public reverse proxy base path', () => {
+  const parsed = parseArgs(['9000', '--base-path', '/files/']);
+
+  assert.equal(parsed.options.port, 9000);
+  assert.equal(parsed.options.publicBasePath, '/files/');
+});
+
+test('parseArgs accepts hidden url-base compatibility alias', () => {
+  const parsed = parseArgs(['--url-base', '/files']);
+
+  assert.equal(parsed.options.publicBasePath, '/files');
+});
+
+test('parseArgs does not expose Python-incompatible short version flag', () => {
+  assert.throws(() => parseArgs(['-v']), /Unknown option: -v/);
 });

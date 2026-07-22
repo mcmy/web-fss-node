@@ -6,7 +6,7 @@ const path = require('node:path');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createWebFSServer } = require('../src/server');
+const { createWebFSServer, normalizePublicBasePath, normalizeUrlBasePath } = require('../src/server');
 
 async function createTempDir() {
   return fs.mkdtemp(path.join(os.tmpdir(), 'web-fss-test-'));
@@ -19,6 +19,8 @@ async function removeTempDir(dir) {
 async function startServer(basePath, options = {}) {
   const server = createWebFSServer({
     basePath,
+    publicBasePath: options.publicBasePath,
+    urlBasePath: options.urlBasePath,
     enableUpload: options.enableUpload !== false,
     defaultChunkSize: options.defaultChunkSize || 4,
     showHidden: Boolean(options.showHidden),
@@ -163,6 +165,224 @@ test('list API hides hidden files by default and shows parent in subdir', async 
     assert.equal(subPayload.path, '/folder/');
     assert.equal(subPayload.entries[0].is_parent, true);
     assert.equal(subPayload.entries[0].href, '../');
+  } finally {
+    await closeServer(server);
+    await removeTempDir(tempDir);
+  }
+});
+
+test('list API can show hidden files and rejects invalid directory', async () => {
+  const tempDir = await createTempDir();
+  const { server, baseUrl } = await startServer(tempDir, {
+    defaultChunkSize: 4,
+    showHidden: true,
+  });
+
+  try {
+    await fs.writeFile(path.join(tempDir, '.env'), 'A=B', 'utf8');
+    await fs.writeFile(path.join(tempDir, '.hidden.txt'), 'secret', 'utf8');
+
+    const rootResp = await fetch(`${baseUrl}/.api/list?directory=/`);
+    const rootPayload = await rootResp.json();
+    assert.equal(rootResp.status, 200);
+    const names = rootPayload.entries.map((item) => item.name);
+    assert.ok(names.includes('.env'));
+    assert.ok(names.includes('.hidden.txt'));
+
+    const invalidResp = await fetch(`${baseUrl}/.api/list?directory=/missing`);
+    const invalidPayload = await invalidResp.json();
+    assert.equal(invalidResp.status, 400);
+    assert.match(invalidPayload.message, /invalid directory/);
+  } finally {
+    await closeServer(server);
+    await removeTempDir(tempDir);
+  }
+});
+
+test('delete endpoint removes files and directories including trailing slash route', async () => {
+  const tempDir = await createTempDir();
+  const { server, baseUrl } = await startServer(tempDir, { defaultChunkSize: 4 });
+
+  try {
+    await fs.mkdir(path.join(tempDir, 'to-delete'));
+    await fs.writeFile(path.join(tempDir, 'to-delete', 'child.txt'), 'hello', 'utf8');
+    await fs.writeFile(path.join(tempDir, 'file-to-delete.txt'), 'x', 'utf8');
+
+    const dirDelete = await postJson(baseUrl, '/.upload/delete', {
+      filename: 'to-delete',
+      directory: '/',
+    });
+    assert.equal(dirDelete.status, 200);
+    assert.match(dirDelete.data.message, /Deleted directory/);
+    await assert.rejects(fs.access(path.join(tempDir, 'to-delete')));
+
+    const fileDelete = await postJson(baseUrl, '/.upload/delete/', {
+      filename: 'file-to-delete.txt',
+      directory: '/',
+    });
+    assert.equal(fileDelete.status, 200);
+    assert.match(fileDelete.data.message, /Deleted file/);
+    await assert.rejects(fs.access(path.join(tempDir, 'file-to-delete.txt')));
+  } finally {
+    await closeServer(server);
+    await removeTempDir(tempDir);
+  }
+});
+
+test('upload check rename suggestions match Python suffix behavior', async () => {
+  const tempDir = await createTempDir();
+  const { server, baseUrl } = await startServer(tempDir, { defaultChunkSize: 4 });
+
+  try {
+    await fs.writeFile(path.join(tempDir, 'movie.mp4'), 'x', 'utf8');
+    let check = await postJson(baseUrl, '/.upload/check', {
+      filename: 'movie.mp4',
+      file_size: 1,
+      directory: '/',
+    });
+    assert.equal(check.status, 200);
+    assert.equal(check.data.rename_suggestion, 'movie (1).mp4');
+
+    await fs.writeFile(path.join(tempDir, 'movie (2).mp4'), 'x', 'utf8');
+    check = await postJson(baseUrl, '/.upload/check', {
+      filename: 'movie.mp4',
+      file_size: 1,
+      directory: '/',
+    });
+    assert.equal(check.status, 200);
+    assert.equal(check.data.rename_suggestion, 'movie (3).mp4');
+
+    await fs.rm(path.join(tempDir, 'movie.mp4'));
+    await fs.writeFile(path.join(tempDir, 'movie (1).mp4'), 'x', 'utf8');
+    await fs.writeFile(path.join(tempDir, 'movie (3).mp4.upload'), 'meta', 'utf8');
+    check = await postJson(baseUrl, '/.upload/check', {
+      filename: 'movie (1).mp4',
+      file_size: 1,
+      directory: '/',
+    });
+    assert.equal(check.status, 200);
+    assert.equal(check.data.rename_suggestion, 'movie (4).mp4');
+  } finally {
+    await closeServer(server);
+    await removeTempDir(tempDir);
+  }
+});
+
+test('reverse proxy public base path is stripped before routing', async () => {
+  const tempDir = await createTempDir();
+  const { server, baseUrl } = await startServer(tempDir, {
+    defaultChunkSize: 4,
+    publicBasePath: '/files',
+  });
+
+  try {
+    await fs.writeFile(path.join(tempDir, 'a.bin'), 'abcdef', 'utf8');
+    await fs.mkdir(path.join(tempDir, 'folder'));
+
+    const rootResp = await fetch(`${baseUrl}/files/`);
+    const rootBody = await rootResp.text();
+    assert.equal(rootResp.status, 200);
+    assert.ok(rootBody.includes('File Browser'));
+
+    const listResp = await fetch(`${baseUrl}/files/.api/list?directory=/`);
+    const listPayload = await listResp.json();
+    assert.equal(listResp.status, 200);
+    assert.ok(listPayload.entries.some((item) => item.name === 'a.bin'));
+
+    const fileResp = await fetch(`${baseUrl}/files/a.bin`);
+    assert.equal(fileResp.status, 200);
+    assert.equal(await fileResp.text(), 'abcdef');
+
+    const baseWithoutSlashResp = await fetch(`${baseUrl}/files`, { redirect: 'manual' });
+    assert.equal(baseWithoutSlashResp.status, 301);
+    assert.equal(baseWithoutSlashResp.headers.get('location'), 'files/');
+
+    const dirResp = await fetch(`${baseUrl}/files/folder`, { redirect: 'manual' });
+    assert.equal(dirResp.status, 301);
+    assert.equal(dirResp.headers.get('location'), 'folder/');
+
+    const outsideResp = await fetch(`${baseUrl}/other/.api/list?directory=/`);
+    assert.equal(outsideResp.status, 404);
+  } finally {
+    await closeServer(server);
+    await removeTempDir(tempDir);
+  }
+});
+
+test('public base path normalization matches Python implementation', () => {
+  assert.equal(normalizeUrlBasePath(''), '');
+  assert.equal(normalizeUrlBasePath('/'), '');
+  assert.equal(normalizeUrlBasePath('files/'), '/files');
+  assert.equal(normalizeUrlBasePath('/files/'), '/files');
+  assert.equal(normalizeUrlBasePath('https://example.test/files/'), '/files');
+  assert.equal(normalizeUrlBasePath('//example.test/files/'), '/files');
+  assert.equal(normalizeUrlBasePath('/files/?x=1#top'), '/files');
+  assert.equal(normalizePublicBasePath('/files/nested/'), '/files/nested');
+  assert.throws(() => normalizePublicBasePath('/files/../admin'), /public base path/);
+});
+
+test('urlBasePath compatibility alias configures public base path', async () => {
+  const tempDir = await createTempDir();
+  const server = createWebFSServer({
+    basePath: tempDir,
+    urlBasePath: 'https://example.test/files/',
+    defaultChunkSize: 4,
+  });
+
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+
+  const address = server.address();
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+
+  try {
+    assert.equal(server.webFssState.publicBasePath, '/files');
+    assert.equal(server.webFssState.urlBasePath, '/files');
+
+    await fs.writeFile(path.join(tempDir, 'hello.txt'), 'hello', 'utf8');
+    const resp = await fetch(`${baseUrl}/files/hello.txt`);
+    assert.equal(resp.status, 200);
+    assert.equal(await resp.text(), 'hello');
+  } finally {
+    await closeServer(server);
+    await removeTempDir(tempDir);
+  }
+});
+
+test('snake_case server options match Python configuration names', async () => {
+  const tempDir = await createTempDir();
+  const server = createWebFSServer({
+    base_path: tempDir,
+    public_base_path: '//example.test/files/',
+    default_chunk_size: 4,
+    enable_upload: true,
+    show_hidden: true,
+    serve_index_html: false,
+  });
+
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+
+  const address = server.address();
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+
+  try {
+    assert.equal(server.webFssState.basePath, path.resolve(tempDir));
+    assert.equal(server.webFssState.publicBasePath, '/files');
+    assert.equal(server.webFssState.defaultChunkSize, 64 * 1024);
+    assert.equal(server.webFssState.enableUpload, true);
+    assert.equal(server.webFssState.showHidden, true);
+    assert.equal(server.webFssState.serveIndexHtml, false);
+
+    await fs.writeFile(path.join(tempDir, '.env'), 'A=B', 'utf8');
+    const resp = await fetch(`${baseUrl}/files/.api/list?directory=/`);
+    const payload = await resp.json();
+    assert.equal(resp.status, 200);
+    assert.ok(payload.entries.some((item) => item.name === '.env'));
   } finally {
     await closeServer(server);
     await removeTempDir(tempDir);

@@ -1,6 +1,6 @@
 {
   "name": "web-fss",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Practical web file server with range download and resumable upload",
   "license": "MIT",
   "type": "commonjs",

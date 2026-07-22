@@ -23,6 +23,86 @@ const MAX_JSON_BODY = 1024 * 1024;
 const READ_BUFFER_SIZE = 64 * 1024;
 const LIST_API_PATHS = new Set(['/.api/list', '/.api/list/']);
 
+function normalizePublicBasePath(value) {
+  const raw = String(value || '').trim();
+  if (!raw || raw === '/') {
+    return '';
+  }
+
+  let publicPath = raw;
+  const schemeUrlMatch = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/]*/.exec(raw);
+  if (schemeUrlMatch) {
+    publicPath = raw.slice(schemeUrlMatch[0].length) || '/';
+  } else if (raw.startsWith('//')) {
+    const authorityEnd = raw.indexOf('/', 2);
+    publicPath = authorityEnd >= 0 ? raw.slice(authorityEnd) : '/';
+  }
+  const queryIndex = publicPath.indexOf('?');
+  if (queryIndex >= 0) {
+    publicPath = publicPath.slice(0, queryIndex);
+  }
+  const hashIndex = publicPath.indexOf('#');
+  if (hashIndex >= 0) {
+    publicPath = publicPath.slice(0, hashIndex);
+  }
+
+  if (!publicPath || publicPath === '/') {
+    return '';
+  }
+
+  const withLeadingSlash = publicPath.startsWith('/') ? publicPath : `/${publicPath}`;
+  const parts = withLeadingSlash.split('/').filter(Boolean);
+  if (parts.some((part) => part === '.' || part === '..')) {
+    throw new Error('public base path cannot contain . or .. segments');
+  }
+
+  return `/${parts.join('/')}`;
+}
+
+function stripPublicBasePath(state, pathname) {
+  const input = pathname || '/';
+  const publicBasePath = state.publicBasePath;
+  if (!publicBasePath) {
+    return {
+      matched: true,
+      pathname: input,
+      needsSlashRedirect: false,
+    };
+  }
+
+  if (input === publicBasePath) {
+    return {
+      matched: true,
+      pathname: '/',
+      needsSlashRedirect: true,
+    };
+  }
+
+  if (input.startsWith(`${publicBasePath}/`)) {
+    return {
+      matched: true,
+      pathname: input.slice(publicBasePath.length) || '/',
+      needsSlashRedirect: false,
+    };
+  }
+
+  return {
+    matched: false,
+    pathname: input,
+    needsSlashRedirect: false,
+  };
+}
+
+function relativeDirectoryRedirect(pathname, search) {
+  const segments = String(pathname || '/').split('/').filter(Boolean);
+  const lastSegment = segments[segments.length - 1] || '.';
+  let redirectTarget = `${lastSegment}/`;
+  if (search) {
+    redirectTarget += search;
+  }
+  return redirectTarget;
+}
+
 class AsyncMutex {
   constructor() {
     this.locked = false;
@@ -785,12 +865,7 @@ async function servePath(state, req, res, headOnly, pathname, search) {
 
   if (statInfo.isDirectory()) {
     if (!pathname.endsWith('/')) {
-      let redirectTarget = `${pathname}/`;
-      if (search) {
-        redirectTarget += search;
-      }
-
-      res.writeHead(301, { Location: redirectTarget });
+      res.writeHead(301, { Location: relativeDirectoryRedirect(pathname, search) });
       res.end();
       return;
     }
@@ -1413,21 +1488,45 @@ async function handleDelete(state, req, res, parsed) {
 }
 
 function createWebFSServer(options = {}) {
-  const basePath = path.resolve(String(options.basePath || '.'));
+  const basePath = path.resolve(String(options.basePath || options.base_path || '.'));
   const baseRealPath = fs.existsSync(basePath) ? fs.realpathSync(basePath) : basePath;
+  const publicBasePath = normalizePublicBasePath(
+    options.publicBasePath || options.public_base_path || options.urlBasePath || options.url_base_path,
+  );
+  const enableUpload = options.enableUpload !== undefined ? options.enableUpload : options.enable_upload;
+  const defaultChunkSize = options.defaultChunkSize !== undefined
+    ? options.defaultChunkSize
+    : options.default_chunk_size;
+  const showHidden = options.showHidden !== undefined ? options.showHidden : options.show_hidden;
+  const serveIndexHtml = options.serveIndexHtml !== undefined
+    ? options.serveIndexHtml
+    : options.serve_index_html;
 
   const state = {
     basePath,
     baseRealPath,
-    enableUpload: options.enableUpload !== false,
-    defaultChunkSize: Math.max(64 * 1024, Number.parseInt(options.defaultChunkSize, 10) || DEFAULT_CHUNK_SIZE),
-    showHidden: Boolean(options.showHidden),
-    serveIndexHtml: Boolean(options.serveIndexHtml),
+    publicBasePath,
+    urlBasePath: publicBasePath,
+    enableUpload: enableUpload !== false,
+    defaultChunkSize: Math.max(64 * 1024, Number.parseInt(defaultChunkSize, 10) || DEFAULT_CHUNK_SIZE),
+    showHidden: Boolean(showHidden),
+    serveIndexHtml: Boolean(serveIndexHtml),
     uploadLocks: new UploadLockManager(),
   };
 
   const server = http.createServer((req, res) => {
     const parsed = new URL(req.url || '/', 'http://localhost');
+    const stripped = stripPublicBasePath(state, parsed.pathname || '/');
+    if (!stripped.matched) {
+      sendPlainError(res, 404, 'File not found');
+      return;
+    }
+    if (stripped.needsSlashRedirect) {
+      res.writeHead(301, { Location: relativeDirectoryRedirect(parsed.pathname, parsed.search) });
+      res.end();
+      return;
+    }
+    parsed.pathname = stripped.pathname;
 
     if (req.method === 'GET') {
       void handleGet(state, req, res, parsed);
@@ -1474,13 +1573,22 @@ async function listenServer(server, bind, port) {
 async function serve(options = {}) {
   const bind = String(options.bind || '0.0.0.0');
   const port = Number.parseInt(options.port, 10) || 8000;
+  const publicBasePath =
+    options.publicBasePath || options.public_base_path || options.urlBasePath || options.url_base_path;
+  const enableUpload = options.enableUpload !== undefined ? options.enableUpload : options.enable_upload;
+  const chunkSize = options.chunkSize !== undefined ? options.chunkSize : options.chunk_size;
+  const showHidden = options.showHidden !== undefined ? options.showHidden : options.show_hidden;
+  const serveIndexHtml = options.serveIndexHtml !== undefined
+    ? options.serveIndexHtml
+    : options.serve_index_html;
 
   const server = createWebFSServer({
-    basePath: options.directory || '.',
-    enableUpload: options.enableUpload !== false,
-    defaultChunkSize: options.chunkSize,
-    showHidden: options.showHidden,
-    serveIndexHtml: options.serveIndexHtml,
+    basePath: options.directory || options.base_path || '.',
+    publicBasePath,
+    enableUpload: enableUpload !== false,
+    defaultChunkSize: chunkSize,
+    showHidden,
+    serveIndexHtml,
   });
 
   await listenServer(server, bind, port);
@@ -1500,6 +1608,10 @@ async function serve(options = {}) {
   }
   // eslint-disable-next-line no-console
   console.log('List API enabled: /.api/list');
+  if (server.webFssState.publicBasePath) {
+    // eslint-disable-next-line no-console
+    console.log(`Public base path: ${server.webFssState.publicBasePath}`);
+  }
   if (server.webFssState.showHidden) {
     // eslint-disable-next-line no-console
     console.log('Hidden files: visible');
@@ -1529,5 +1641,7 @@ module.exports = {
   DEFAULT_CHUNK_SIZE,
   buildStartupUrls,
   createWebFSServer,
+  normalizePublicBasePath,
+  normalizeUrlBasePath: normalizePublicBasePath,
   serve,
 };

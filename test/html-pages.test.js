@@ -22,3 +22,17 @@ test('rendered page scripts are valid JavaScript', () => {
     });
   });
 });
+
+test('rendered page scripts build API URLs from current browser path', () => {
+  const html = renderDirectoryPage({
+    title: 'File Browser',
+    requestPath: '/sub/',
+    uploadPanel: renderUploadPanel({ requestPath: '/sub/', chunkSize: 1024 }),
+  });
+
+  assert.ok(html.includes('function getApiBasePath()'));
+  assert.ok(html.includes("apiUrl('/.api/list?"));
+  assert.ok(html.includes("apiUrl('/.upload/check')"));
+  assert.ok(!html.includes("fetch('/.api/list"));
+  assert.ok(!html.includes("postJson('/.upload/"));
+});
